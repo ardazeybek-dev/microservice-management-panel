@@ -67,6 +67,7 @@ Being explicit so nobody is misled:
 | Frontend wired to real auth | ✅ Implemented — login, token storage, and permission-gated panels |
 | Redis caching | ✅ Implemented — optional, in front of the permission lookup, invalidated on write |
 | RAG / embeddings | ✅ Implemented — pgvector store, chunked documents, cited answers |
+| RabbitMQ paths in CI | ⬜ Not yet — covering them needs a broker service container; only their failure paths are tested today |
 
 ## 📡 API
 
@@ -188,15 +189,6 @@ Supervisor — each asserting the row was never created, not merely that the sta
 
 Current line coverage is ~79%. The gap is `rpc.routes.js` and `config/rabbitmq.js`, which need a live
 broker; only their failure paths are covered today.
-
-## 🗺️ Roadmap
-
-1. ~~Real authentication and server-enforced RBAC~~ ✅ done
-2. ~~Integration tests and a CI pipeline~~ ✅ done
-3. ~~Wire the Next.js panel to the real auth API~~ ✅ done
-4. ~~Redis caching layer in front of the per-request permission lookup~~ ✅ done
-5. ~~Retrieval-augmented document analysis (embeddings + pgvector)~~ ✅ done
-6. Cover the RabbitMQ paths with a broker service container in CI
 
 ## ⚙️ Setup
 
