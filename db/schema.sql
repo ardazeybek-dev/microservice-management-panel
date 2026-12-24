@@ -112,6 +112,14 @@ CREATE INDEX IF NOT EXISTS idx_chunks_model    ON document_chunks(embedding_mode
 CREATE INDEX IF NOT EXISTS idx_chunks_embedding
     ON document_chunks USING hnsw (embedding vector_cosine_ops);
 
+-- The keyword half of hybrid search. Embeddings blur exact tokens such as
+-- error codes and part numbers; full-text search is good at precisely those.
+-- Generated, so it cannot drift from the content. ALTER rather than a column
+-- in CREATE TABLE, so that re-running this file upgrades an existing database.
+ALTER TABLE document_chunks ADD COLUMN IF NOT EXISTS search_text TSVECTOR
+    GENERATED ALWAYS AS (to_tsvector('english', content)) STORED;
+CREATE INDEX IF NOT EXISTS idx_chunks_search ON document_chunks USING gin (search_text);
+
 -- -----------------------------------------------------------------------------
 --  AUDIT TRIGGER
 --  Every insert into records writes an audit row automatically, inside the

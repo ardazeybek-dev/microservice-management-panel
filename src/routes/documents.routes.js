@@ -6,6 +6,7 @@ const {
     searchChunks,
     listDocuments,
     deleteDocument,
+    defaultSearchMode,
 } = require('../services/document.service');
 const { getEmbeddingProvider } = require('../services/embedding.service');
 
@@ -83,7 +84,7 @@ router.delete('/:id', authenticate, requirePermission('documents:write'), async 
  * inspected directly instead of being guessed at through the generated text.
  */
 router.post('/search', authenticate, requirePermission('documents:read'), async (req, res, next) => {
-    const { query, limit } = req.body || {};
+    const { query, limit, mode = defaultSearchMode() } = req.body || {};
 
     if (typeof query !== 'string' || query.trim().length === 0) {
         return res.status(400).json({ error: 'A non-empty "query" is required.' });
@@ -93,9 +94,10 @@ router.post('/search', authenticate, requirePermission('documents:read'), async 
 
     try {
         const provider = getEmbeddingProvider();
-        const matches = await searchChunks(query.trim().slice(0, MAX_QUESTION_CHARS), topK);
-        return res.json({ query, embeddingModel: provider.name, matches });
+        const matches = await searchChunks(query.trim().slice(0, MAX_QUESTION_CHARS), topK, { mode });
+        return res.json({ query, mode, embeddingModel: provider.name, matches });
     } catch (err) {
+        if (err.expose && err.status) return res.status(err.status).json({ error: err.message });
         return next(err);
     }
 });

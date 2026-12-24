@@ -141,30 +141,80 @@ async function ingestDocument({ title, content, userId }) {
     }
 }
 
+const SEARCH_MODES = ['vector', 'keyword', 'hybrid'];
+// The usual constant from the reciprocal rank fusion paper. It keeps a single
+// first place in one list from outweighing decent places in both.
+const RRF_K = 60;
+// hnsw.ef_search defaults to 40, so an index scan returns no more than that.
+const MAX_CANDIDATES = 40;
+
 /**
- * Nearest chunks to a question, by cosine distance.
- *
- * Filtered to the active provider's vectors. Chunks embedded by a different
- * model sit in an unrelated coordinate space, and including them does not
- * produce bad-but-ranked-low results — it produces confident nonsense.
+ * Chosen by measurement (npm run eval), not by reputation. Keyword matching
+ * rescues the offline embedder, but next to a semantic model it mostly adds
+ * noise: on questions that reword the source, chunks sharing an ordinary word
+ * push the right one down.
  */
-async function searchChunks(question, limit = 5) {
+function defaultSearchMode() {
+    return getEmbeddingProvider().isSemantic ? 'vector' : 'hybrid';
+}
+
+/**
+ * Chunks relevant to a question, by meaning, by wording, or by both.
+ *
+ * Hybrid takes the best candidates of each list and fuses them by rank. Ranks
+ * and not scores, because cosine similarity and ts_rank_cd are on unrelated
+ * scales and any weighted sum of them would be a guess.
+ *
+ * Both halves are filtered to the active provider's chunks. Vectors from a
+ * different model sit in an unrelated coordinate space, and including them
+ * does not produce bad-but-ranked-low results, it produces confident nonsense.
+ */
+async function searchChunks(question, limit = 5, { mode = defaultSearchMode() } = {}) {
+    if (!SEARCH_MODES.includes(mode)) {
+        throw clientError(`mode must be one of: ${SEARCH_MODES.join(', ')}.`, 400);
+    }
+
     const provider = getEmbeddingProvider();
     const queryVector = await provider.embedQuery(question);
+    const candidates = Math.max(limit, Math.min(limit * 4, MAX_CANDIDATES));
 
+    // plainto_tsquery joins the terms with AND, which a full question almost
+    // never satisfies. OR lets the ranking decide instead.
     const { rows } = await pool.query(
-        `SELECT c.id,
-                c.document_id,
-                c.chunk_index,
-                c.content,
-                d.title,
-                1 - (c.embedding <=> $1::vector) AS similarity
-           FROM document_chunks c
+        `WITH question AS (
+             SELECT replace(plainto_tsquery('english', $3)::text, ' & ', ' | ')::tsquery AS terms
+         ),
+         vector_hits AS (
+             SELECT id, ROW_NUMBER() OVER (ORDER BY distance, id) AS rank
+               FROM (SELECT id, embedding <=> $1::vector AS distance
+                       FROM document_chunks
+                      WHERE embedding_model = $2 AND $4 <> 'keyword'
+                      ORDER BY embedding <=> $1::vector
+                      LIMIT $5) nearest
+         ),
+         keyword_hits AS (
+             SELECT id, ROW_NUMBER() OVER (ORDER BY relevance DESC, id) AS rank
+               FROM (SELECT c.id, ts_rank_cd(c.search_text, q.terms) AS relevance
+                       FROM document_chunks c, question q
+                      WHERE c.embedding_model = $2 AND $4 <> 'vector'
+                        AND c.search_text @@ q.terms
+                      ORDER BY relevance DESC, c.id
+                      LIMIT $5) matching
+         ),
+         fused AS (
+             SELECT id, SUM(1.0 / (${RRF_K} + rank)) AS score
+               FROM (SELECT * FROM vector_hits UNION ALL SELECT * FROM keyword_hits) hits
+              GROUP BY id
+         )
+         SELECT c.id, c.document_id, c.chunk_index, c.content, d.title,
+                1 - (c.embedding <=> $1::vector) AS similarity,
+                f.score
+           FROM fused f
+           JOIN document_chunks c ON c.id = f.id
            JOIN documents d ON d.id = c.document_id
-          WHERE c.embedding_model = $2
-          ORDER BY c.embedding <=> $1::vector
-          LIMIT $3`,
-        [toVectorLiteral(queryVector), provider.name, limit]
+          ORDER BY f.score DESC, similarity DESC, c.id
+          LIMIT $6`,
+        [toVectorLiteral(queryVector), provider.name, question, mode, candidates, limit]
     );
 
     return rows.map((row) => ({
@@ -174,6 +224,7 @@ async function searchChunks(question, limit = 5) {
         chunkIndex: row.chunk_index,
         content: row.content,
         similarity: Number(row.similarity),
+        score: Number(row.score),
     }));
 }
 
@@ -201,6 +252,8 @@ module.exports = {
     chunkText,
     ingestDocument,
     searchChunks,
+    SEARCH_MODES,
+    defaultSearchMode,
     listDocuments,
     deleteDocument,
     CHUNK_SIZE,

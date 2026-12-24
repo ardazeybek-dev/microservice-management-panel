@@ -187,11 +187,11 @@ describe('POST /documents/search', () => {
         expect(res.body.embeddingModel).toBe(localProvider.name);
     });
 
-    it('orders results by descending similarity', async () => {
+    it('orders vector results by descending similarity', async () => {
         const res = await request(app)
             .post('/documents/search')
             .set(auth(reader.token))
-            .send({ query: 'message broker correlation id' });
+            .send({ query: 'message broker correlation id', mode: 'vector' });
 
         const scores = res.body.matches.map((match) => match.similarity);
         expect(scores).toEqual([...scores].sort((a, b) => b - a));
@@ -223,6 +223,55 @@ describe('POST /documents/search', () => {
 
         expect(res.status).toBe(200);
         expect(res.body.matches).toEqual([]);
+    });
+
+    it('finds an exact code by keyword and puts it first in hybrid mode', async () => {
+        await request(app)
+            .post('/documents')
+            .set(auth(curator.token))
+            .send({ title: 'Error codes', content: 'E-809 means the tunnel was blocked.' });
+
+        for (const mode of ['keyword', 'hybrid']) {
+            const res = await request(app)
+                .post('/documents/search')
+                .set(auth(reader.token))
+                .send({ query: 'why do I see E-809', mode });
+
+            expect(res.body.mode).toBe(mode);
+            expect(res.body.matches[0].documentTitle).toBe('Error codes');
+        }
+    });
+
+    it('fills hybrid results from the vector half when no keyword matches', async () => {
+        const search = (mode) =>
+            request(app)
+                .post('/documents/search')
+                .set(auth(reader.token))
+                .send({ query: 'zzz unknown words', mode });
+
+        expect((await search('keyword')).body.matches).toEqual([]);
+        expect((await search('hybrid')).body.matches).toHaveLength(3);
+    });
+
+    it('treats search operators in the question as plain text', async () => {
+        for (const query of ["a & b | !(c) <-> 'd", 'http://x.test/?a=1&b=2', ':*', 'the']) {
+            const res = await request(app)
+                .post('/documents/search')
+                .set(auth(reader.token))
+                .send({ query, mode: 'hybrid' });
+            expect(res.status).toBe(200);
+        }
+    });
+
+    it('rejects an unknown mode with 400', async () => {
+        for (const mode of ['fuzzy', null, 1]) {
+            const res = await request(app)
+                .post('/documents/search')
+                .set(auth(reader.token))
+                .send({ query: 'backups', mode });
+            expect(res.status).toBe(400);
+            expect(res.body.error).toMatch(/vector, keyword, hybrid/);
+        }
     });
 
     it('rejects an empty query with 400', async () => {

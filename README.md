@@ -63,10 +63,10 @@ Being explicit so nobody is misled:
 | Docker Compose orchestration | ✅ Implemented |
 | Authentication (JWT + bcrypt) | ✅ Implemented |
 | Server-enforced dynamic RBAC | ✅ Implemented — permissions live in the database and are checked per request |
-| Automated tests + CI | ✅ 99 integration tests against a real PostgreSQL, run on Node 20 and 22, twice — with and without the cache |
+| Automated tests + CI | ✅ 103 integration tests against a real PostgreSQL, run on Node 20 and 22, twice — with and without the cache |
 | Frontend wired to real auth | ✅ Implemented — login, token storage, and permission-gated panels |
 | Redis caching | ✅ Implemented — optional, in front of the permission lookup, invalidated on write |
-| RAG / embeddings | ✅ Implemented — pgvector store, chunked documents, cited answers |
+| RAG / embeddings | ✅ Implemented — pgvector store, hybrid search, retrieval eval in CI, cited answers |
 | RabbitMQ paths in CI | ⬜ Not yet — covering them needs a broker service container; only their failure paths are tested today |
 
 ## 📡 API
@@ -122,6 +122,31 @@ Every chunk records the model that embedded it, and searches filter on that. Vec
 models occupy unrelated coordinate spaces, so mixing them does not return worse results — it returns
 confidently ranked nonsense.
 
+To get real semantic search without a key, run a quantised BGE model on your own CPU:
+
+```bash
+npm install --no-save @huggingface/transformers
+EMBEDDING_PROVIDER=onnx npm start
+```
+
+### Measuring retrieval
+
+`POST /documents/search` takes a `mode`: `vector` (cosine distance), `keyword` (PostgreSQL full-text
+search) or `hybrid` (both lists merged with reciprocal rank fusion). `npm run eval` indexes 36 short
+documents, asks 48 labelled questions and reports how often the right document came back:
+
+| recall@3 | vector | keyword | hybrid |
+|---|---|---|---|
+| Offline hashing embedder | 0.44 | 0.50 | **0.56** |
+| BGE, semantic | **0.94** | 0.50 | 0.83 |
+
+Hybrid is often recommended as the default. Here it helps only the weak embedder. With a semantic
+model it still wins on exact codes such as `E-809` (first place 8 times out of 8, against 7), but
+loses more on questions that reword the source, where any chunk sharing an ordinary word gets a vote.
+So the default follows the provider: `vector` for a semantic model, `hybrid` for the offline one.
+Gemini was not measured, and the set is small and written by hand: rerun it on your own documents
+before trusting the numbers. CI fails if the offline hybrid score drops below 0.5.
+
 ## 📁 Project structure
 
 ```
@@ -131,14 +156,15 @@ src/
   config/db.js              PostgreSQL pool
   config/rabbitmq.js        broker connection + task_queue consumer
   config/redis.js           optional cache; every helper degrades to a no-op
-  services/embedding.service.js  Gemini or offline embeddings, same dimensions
-  services/document.service.js   chunking, ingestion, cosine search
+  services/embedding.service.js  Gemini, on-device or offline embeddings, same dimensions
+  services/document.service.js   chunking, ingestion, vector/keyword/hybrid search
   middleware/auth.js        authenticate() and requirePermission()
   middleware/errorHandler.js
   routes/                   auth · records · ai · rpc · admin
   services/permission.service.js
 db/schema.sql               full schema, idempotent
 scripts/setup-db.js         applies the schema, seeds the first Supervisor
+eval/                       retrieval benchmark: labelled questions + recall report
 tests/                      integration suite + globalSetup/globalTeardown
 frontend/
   src/lib/api.js            fetch wrapper — attaches the token, normalises errors
@@ -151,9 +177,9 @@ frontend/
 ## 🧪 Tests
 
 ```bash
-npm test              # 91 tests; the 8 cache tests skip without Redis
+npm test              # 95 tests; the 8 cache tests skip without Redis
 
-# Same suite with the cache in front of every permission lookup — 99 tests.
+# Same suite with the cache in front of every permission lookup — 103 tests.
 # Use a dedicated database index so a run cannot evict a dev server's entries.
 TEST_REDIS_URL=redis://localhost:6379/15 npm test
 

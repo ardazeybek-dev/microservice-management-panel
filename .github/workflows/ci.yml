@@ -74,6 +74,11 @@ jobs:
         env:
           TEST_REDIS_URL: redis://localhost:6379/15
 
+      # Fails when a change to chunking, embedding or ranking makes the right
+      # document harder to find.
+      - name: Retrieval eval
+        run: npm run eval -- --min-recall3 0.5
+
   frontend-build:
     name: Frontend build
     runs-on: ubuntu-latest
