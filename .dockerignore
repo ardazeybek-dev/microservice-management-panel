@@ -1,0 +1,8 @@
+# Everything is excluded unless the Dockerfile needs it, so a local .env can
+# never end up inside an image layer.
+*
+!package*.json
+!index.js
+!src
+!db
+!scripts

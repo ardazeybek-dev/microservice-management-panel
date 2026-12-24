@@ -41,6 +41,22 @@ services:
       retries: 10
     restart: always
 
+  # One-shot: applies db/schema.sql and seeds the first Supervisor, then exits.
+  migrate:
+    build: .
+    command: ["node", "scripts/setup-db.js"]
+    depends_on:
+      postgres_db:
+        condition: service_healthy
+    environment:
+      - DB_USER=${DB_USER:-postgres}
+      - DB_PASSWORD=${DB_PASSWORD:-postgres}
+      - DB_HOST=postgres_db
+      - DB_NAME=${DB_NAME:-microservice_panel}
+      - DB_PORT=5432
+      - SEED_ADMIN_EMAIL=${SEED_ADMIN_EMAIL:-}
+      - SEED_ADMIN_PASSWORD=${SEED_ADMIN_PASSWORD:-}
+
   backend:
     build: .
     ports:
@@ -53,6 +69,13 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3006/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     environment:
       - DB_USER=${DB_USER:-postgres}
       - DB_PASSWORD=${DB_PASSWORD:-postgres}
@@ -61,7 +84,8 @@ services:
       - DB_PORT=5432
       - RABBITMQ_URL=amqp://rabbitmq
       - REDIS_URL=redis://redis:6379
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - JWT_SECRET=${JWT_SECRET:?copy .env.example to .env and set JWT_SECRET}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
     restart: always
 
   frontend:

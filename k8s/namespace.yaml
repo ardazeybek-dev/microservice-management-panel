@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: panel
+  labels:
+    # Rejects any pod that runs as root or asks for extra privileges.
+    pod-security.kubernetes.io/enforce: restricted
