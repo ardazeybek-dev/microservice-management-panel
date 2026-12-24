@@ -1,0 +1,31 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: panel
+
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - rabbitmq.yaml
+  - redis.yaml
+  - migrate.yaml
+  - backend.yaml
+  - frontend.yaml
+  - network-policy.yaml
+
+configMapGenerator:
+  - name: panel-config
+    literals:
+      - DB_USER=postgres
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=microservice_panel
+      - RABBITMQ_URL=amqp://rabbitmq
+      - REDIS_URL=redis://redis:6379
+
+# Point these at your registry when deploying anywhere but a local cluster.
+images:
+  - name: panel-backend
+    newTag: dev
+  - name: panel-frontend
+    newTag: dev

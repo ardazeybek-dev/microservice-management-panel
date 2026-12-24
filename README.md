@@ -19,7 +19,7 @@ enforces.
 | Message Broker | RabbitMQ (async + RPC)                 |
 | Cache          | Redis (optional)                       |
 | AI             | Google Gemini (file analysis)          |
-| Containers     | Docker & Docker Compose                |
+| Containers     | Docker, Docker Compose & Kubernetes    |
 
 ## 🌟 Features
 
@@ -48,8 +48,12 @@ enforces.
   the very next request — so `setRolePermissions` drops the role's key *after* the transaction
   commits, and only that role's key. The cache is optional: with no `REDIS_URL` every lookup goes to
   PostgreSQL, and if Redis fails mid-request the read falls through rather than erroring.
-- **Docker Compose:** Postgres, RabbitMQ, Redis, backend and frontend start with one command, with
-  healthchecks so the backend waits until its dependencies are actually ready.
+- **Docker Compose:** Postgres, RabbitMQ, Redis, the schema migration, backend and frontend start with
+  one command, with healthchecks so the backend waits until its dependencies are actually ready.
+- **Kubernetes:** `k8s/` runs the same stack with two API replicas, separate readiness and liveness
+  checks, a pod disruption budget, non-root containers and a network policy around the data stores.
+  CI deploys it to a throwaway [kind](https://kind.sigs.k8s.io) cluster on every push and fails if a
+  single request is lost during a rolling restart.
 
 ### ⚠️ Current status — what is and isn't implemented
 
@@ -61,17 +65,18 @@ Being explicit so nobody is misled:
 | PostgreSQL JSONB + trigger + procedure | ✅ Implemented (`db/schema.sql`) |
 | Gemini document analysis | ✅ Implemented — `.txt` only |
 | Docker Compose orchestration | ✅ Implemented |
+| Kubernetes manifests | ✅ Implemented — deployed and smoke-tested on kind in CI; PostgreSQL is a single replica without backups |
 | Authentication (JWT + bcrypt) | ✅ Implemented |
 | Server-enforced dynamic RBAC | ✅ Implemented — permissions live in the database and are checked per request |
-| Automated tests + CI | ✅ 103 integration tests against a real PostgreSQL, run on Node 20 and 22, twice — with and without the cache |
+| Automated tests + CI | ✅ 109 integration tests against a real PostgreSQL, run on Node 20 and 22, twice — with and without the cache |
 | Frontend wired to real auth | ✅ Implemented — login, token storage, and permission-gated panels |
 | Redis caching | ✅ Implemented — optional, in front of the permission lookup, invalidated on write |
 | RAG / embeddings | ✅ Implemented — pgvector store, hybrid search, retrieval eval in CI, cited answers |
-| RabbitMQ paths in CI | ⬜ Not yet — covering them needs a broker service container; only their failure paths are tested today |
+| RabbitMQ paths in CI | ✅ The full round trip and a broker restart run in the Kubernetes job; reconnecting is also unit-tested |
 
 ## 📡 API
 
-All routes except `/health` and `/auth/login` require an `Authorization: Bearer <token>` header.
+All routes except `/health`, `/ready` and `/auth/login` require an `Authorization: Bearer <token>` header.
 Permission codes are enforced server-side.
 
 Note that `/auth/register` is **not** open self-service. It takes the new user's role from the
@@ -82,7 +87,7 @@ bootstrap path through the API.
 
 | Method | Route | Required permission |
 |---|---|---|
-| `GET` | `/health` | — |
+| `GET` | `/health`, `/ready` | — |
 | `POST` | `/auth/login` | — |
 | `POST` | `/auth/register` | `users:write` |
 | `GET` | `/auth/me` | authenticated |
@@ -164,6 +169,7 @@ src/
   services/permission.service.js
 db/schema.sql               full schema, idempotent
 scripts/setup-db.js         applies the schema, seeds the first Supervisor
+k8s/                        Kubernetes manifests (Kustomize) and the smoke test CI runs on them
 eval/                       retrieval benchmark: labelled questions + recall report
 tests/                      integration suite + globalSetup/globalTeardown
 frontend/
@@ -179,7 +185,7 @@ frontend/
 ```bash
 npm test              # 95 tests; the 8 cache tests skip without Redis
 
-# Same suite with the cache in front of every permission lookup — 103 tests.
+# Same suite with the cache in front of every permission lookup — 109 tests.
 # Use a dedicated database index so a run cannot evict a dev server's entries.
 TEST_REDIS_URL=redis://localhost:6379/15 npm test
 
@@ -221,10 +227,8 @@ broker; only their failure paths are covered today.
 ### Option A — Docker (recommended)
 
 1. Docker and Docker Compose must be installed.
-2. Provide your Gemini key to the environment (optional, for the AI feature):
-   ```bash
-   export GEMINI_API_KEY=your_key   # Windows PowerShell: $env:GEMINI_API_KEY="your_key"
-   ```
+2. Copy `.env.example` to `.env`. Set `JWT_SECRET`, and `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`
+   for the first account. `GEMINI_API_KEY` is optional; clear it if you have none.
 3. Start all services:
    ```bash
    docker-compose up --build
@@ -234,7 +238,35 @@ broker; only their failure paths are covered today.
    - Backend API: http://localhost:3006
    - RabbitMQ panel: http://localhost:15672 (user/password: `guest` / `guest`)
 
-### Option B — Local development
+### Option B — Kubernetes
+
+Needs Docker, `kubectl` and [kind](https://kind.sigs.k8s.io) (or any other cluster that can see the
+images).
+
+```bash
+kind create cluster --name panel
+docker build -t panel-backend:dev . && docker build -t panel-frontend:dev frontend
+kind load docker-image panel-backend:dev panel-frontend:dev --name panel
+
+kubectl apply -f k8s/namespace.yaml
+kubectl -n panel create secret generic panel-secrets \
+  --from-literal=DB_PASSWORD="$(openssl rand -hex 16)" \
+  --from-literal=JWT_SECRET="$(openssl rand -hex 32)" \
+  --from-literal=SEED_ADMIN_EMAIL=admin@example.com \
+  --from-literal=SEED_ADMIN_PASSWORD=choose-a-password
+kubectl apply -k k8s
+
+kubectl -n panel rollout status deploy/backend
+kubectl -n panel port-forward svc/backend 3006 &
+kubectl -n panel port-forward svc/frontend 3000
+```
+
+- `GET /ready` checks the database and the schema, `GET /health` only the process. A database outage
+  therefore takes the pods out of the Service without restarting them.
+- `k8s/smoke.sh` is what CI runs: sign-in, a RabbitMQ round trip, document search, a rolling restart
+  under load, replacing the broker, and the network policy.
+
+### Option C — Local development
 
 **Backend:**
 ```bash

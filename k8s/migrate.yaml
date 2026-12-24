@@ -1,0 +1,51 @@
+# Applies db/schema.sql (idempotent) and seeds the first Supervisor. The
+# backend pods stay unready until it has run, because /ready reads a table.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+spec:
+  backoffLimit: 10
+  # A Job is immutable, so it is removed after it finishes and the next
+  # `kubectl apply` can create it again.
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        app: migrate
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: wait-for-postgres
+          image: pgvector/pgvector:pg15
+          command: [sh, -c, "until pg_isready -q -h postgres -U postgres; do sleep 2; done"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      containers:
+        - name: migrate
+          image: panel-backend
+          command: [node, scripts/setup-db.js]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          envFrom:
+            - configMapRef:
+                name: panel-config
+            - secretRef:
+                name: panel-secrets
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi

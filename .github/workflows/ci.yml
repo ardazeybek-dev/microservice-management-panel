@@ -99,3 +99,52 @@ jobs:
       - name: Build
         working-directory: frontend
         run: npm run build
+
+  # Deploys the manifests to a throwaway cluster and checks what only a real
+  # one can show: probes, a rolling restart under load and the network policy.
+  kubernetes:
+    name: Kubernetes (kind)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SEED_ADMIN_EMAIL: admin@example.com
+      SEED_ADMIN_PASSWORD: ci-only-password
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build images
+        run: |
+          docker build -t panel-backend:dev . &
+          backend=$!
+          docker build -t panel-frontend:dev frontend
+          wait $backend
+
+      - uses: helm/kind-action@v1
+        with:
+          version: v0.33.0
+          node_image: kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+          cluster_name: panel
+
+      - name: Deploy
+        run: |
+          kind load docker-image panel-backend:dev panel-frontend:dev --name panel
+          kubectl apply -f k8s/namespace.yaml
+          kubectl -n panel create secret generic panel-secrets \
+            --from-literal=DB_PASSWORD="$(openssl rand -hex 16)" \
+            --from-literal=JWT_SECRET="$(openssl rand -hex 32)" \
+            --from-literal=SEED_ADMIN_EMAIL="$SEED_ADMIN_EMAIL" \
+            --from-literal=SEED_ADMIN_PASSWORD="$SEED_ADMIN_PASSWORD"
+          kubectl apply -k k8s
+          kubectl -n panel wait job/migrate --for=condition=complete --timeout=180s
+          for name in backend frontend rabbitmq redis; do
+            kubectl -n panel rollout status "deploy/$name" --timeout=120s
+          done
+
+      - name: Smoke test
+        run: bash k8s/smoke.sh
+
+      - name: Show cluster state
+        if: failure()
+        run: |
+          kubectl -n panel get pods,events --sort-by=.metadata.creationTimestamp || true
