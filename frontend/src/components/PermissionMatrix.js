@@ -87,12 +87,18 @@ export default function PermissionMatrix() {
         setNotice(null);
 
         try {
-            await apiFetch(`/admin/permissions/${role.role_id}`, {
+            const updated = await apiFetch(`/admin/permissions/${role.role_id}`, {
                 method: "PUT",
                 body: { permissions: Array.from(draft[role.role_id]) },
             });
 
-            await load();
+            // Only this row. Reloading the grid would throw away unsaved edits
+            // to the other roles.
+            setRoles((previous) =>
+                previous.map((row) =>
+                    row.role_id === role.role_id ? { ...row, permissions: updated.permissions } : row
+                )
+            );
 
             if (user?.role === role.role_name) {
                 await refresh();
