@@ -107,6 +107,26 @@ describeCache('permission cache', () => {
         expect(after.body.required).toBe('records:read');
     });
 
+    it('does not cache a set that was revoked while it was being read', async () => {
+        const roleId = await getRoleId('Student');
+        const query = pool.query.bind(pool);
+
+        // The slow reader: its SELECT returns, the Supervisor saves, and only
+        // then does the reader get to write what it saw into the cache.
+        const spy = jest.spyOn(pool, 'query').mockImplementationOnce(async (...args) => {
+            const result = await query(...args);
+            await setRolePermissions(roleId, ['ai:analyze']);
+            return result;
+        });
+        try {
+            await getPermissionsForRole(roleId);
+        } finally {
+            spy.mockRestore();
+        }
+
+        expect(await getPermissionsForRole(roleId)).toEqual(['ai:analyze']);
+    });
+
     it('grants take effect on the next request too', async () => {
         const adminToken = await bootstrapSupervisorToken();
         const student = await createUserAndLogin('Student');
