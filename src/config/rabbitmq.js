@@ -1,8 +1,17 @@
+const { setTimeout: wait } = require('timers/promises');
 const amqp = require('amqplib');
+const { DatabaseError } = require('pg');
 const { pool } = require('./db');
 
 const RABBITMQ_URL = process.env.RABBITMQ_URL || 'amqp://localhost';
 const TASK_QUEUE = 'task_queue';
+/** Messages that can never be stored, kept with the reason so that someone can look at them. */
+const FAILED_QUEUE = `${TASK_QUEUE}.failed`;
+
+/** How long a message waits before it is tried again while the database is away. */
+const TASK_RETRY_MS = Number(process.env.TASK_RETRY_MS) || 5_000;
+/** Without a limit the broker hands over the whole backlog at once, and a retry would hold all of it. */
+const PREFETCH = 20;
 
 const RETRY_MIN_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
@@ -12,6 +21,17 @@ let channel = null;
 let retryTimer = null;
 let retries = 0;
 let stopped = false;
+
+/**
+ * Whether the same message can succeed later. PostgreSQL answered with a code
+ * for its data (22xxx, 23xxx and so on) when the message itself is the problem.
+ * A lost connection (08), a rolled back transaction (40), full resources (53),
+ * an operator's restart (57) and anything that is not from PostgreSQL pass.
+ */
+function isTemporary(err) {
+    if (err instanceof SyntaxError) return false;
+    return !(err instanceof DatabaseError) || /^(08|40|53|57)/.test(err.code);
+}
 
 /**
  * Persists one message and, when it carries a replyTo queue, sends the result
@@ -42,8 +62,14 @@ async function handleTask(ch, msg) {
     } catch (err) {
         console.error('Queue processing error:', err.message);
         try {
-            // Do not requeue: a malformed message would loop forever.
-            ch.nack(msg, false, false);
+            if (isTemporary(err)) {
+                await wait(TASK_RETRY_MS);
+                ch.nack(msg, false, true);
+            } else {
+                // Requeueing would loop forever and dropping would hide the loss.
+                ch.sendToQueue(FAILED_QUEUE, msg.content, { persistent: true, headers: { 'x-error': err.message } });
+                ch.ack(msg);
+            }
         } catch {
             // The channel closed while the message was being processed. The
             // broker redelivers anything that was never acknowledged.
@@ -70,6 +96,8 @@ async function open() {
         const ch = await conn.createChannel();
         ch.on('error', (err) => console.error('RabbitMQ channel error:', err.message));
         await ch.assertQueue(TASK_QUEUE, { durable: true });
+        await ch.assertQueue(FAILED_QUEUE, { durable: true });
+        await ch.prefetch(PREFETCH);
         await ch.consume(TASK_QUEUE, (msg) => (msg ? handleTask(ch, msg) : undefined));
 
         connection = conn;
@@ -131,4 +159,4 @@ function getChannel() {
     return channel;
 }
 
-module.exports = { connectRabbitMQ, disconnectRabbitMQ, getChannel, TASK_QUEUE };
+module.exports = { connectRabbitMQ, disconnectRabbitMQ, getChannel, TASK_QUEUE, FAILED_QUEUE };

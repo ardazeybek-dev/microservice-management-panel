@@ -9,6 +9,7 @@ const { connectRabbitMQ, disconnectRabbitMQ, getChannel } = require('../src/conf
 function fakeConnection() {
     const channel = Object.assign(new EventEmitter(), {
         assertQueue: jest.fn().mockResolvedValue({}),
+        prefetch: jest.fn().mockResolvedValue({}),
         consume: jest.fn().mockResolvedValue({}),
         sendToQueue: jest.fn(),
         ack: jest.fn(),

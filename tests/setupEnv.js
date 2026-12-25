@@ -12,8 +12,13 @@ process.env.DB_NAME = process.env.TEST_DB_NAME || 'microservice_panel_test';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-only-secret-not-used-in-production';
 process.env.JWT_EXPIRES_IN = '1h';
 
-// Never let a test run reach a real broker.
-delete process.env.RABBITMQ_URL;
+// Never let a test run reach a real broker, unless one is offered for it.
+if (process.env.TEST_RABBITMQ_URL) {
+    process.env.RABBITMQ_URL = process.env.TEST_RABBITMQ_URL;
+} else {
+    delete process.env.RABBITMQ_URL;
+}
+process.env.TASK_RETRY_MS = '50';
 
 /**
  * Caching is off unless TEST_REDIS_URL is given, and a developer's own

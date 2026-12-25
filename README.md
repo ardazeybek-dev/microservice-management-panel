@@ -36,7 +36,9 @@ Three parts worth opening first:
   `PUT /admin/permissions/:roleId` takes effect on the very next call — the user does not need to log
   in again.
 - **RabbitMQ + RPC:** `GET /rpc-test` publishes a message to `task_queue` with a `replyTo` queue and a
-  `correlationId`, then waits for the consumer's reply — a full request/reply round trip.
+  `correlationId`, then waits for the consumer's reply — a full request/reply round trip. While the
+  database is away a message waits in the queue and is tried again. One that can never be stored moves
+  to `task_queue.failed` with the reason in its `x-error` header.
 - **PostgreSQL:** Records are stored in a `JSONB` column; an `AFTER INSERT` trigger calls a `plpgsql`
   procedure that writes an audit row automatically.
 - **Gemini AI:** An uploaded `.txt` file is summarized by Gemini, with fallback across model versions.
@@ -79,7 +81,7 @@ Being explicit so nobody is misled:
 | Frontend wired to real auth | ✅ Implemented — login, token storage, and permission-gated panels |
 | Redis caching | ✅ Implemented — optional, in front of the permission lookup, invalidated on write |
 | RAG / embeddings | ✅ Implemented — pgvector store, hybrid search, retrieval eval in CI, cited answers |
-| RabbitMQ paths in CI | ✅ The full round trip and a broker restart run in the Kubernetes job; reconnecting is also unit-tested |
+| RabbitMQ paths in CI | ✅ The full round trip and a broker restart run in the Kubernetes job; reconnecting is unit-tested, retries and failed messages run against a real broker |
 
 ## 📡 API
 
@@ -226,8 +228,8 @@ the error handler not leaking internals. Three tests specifically pin the regist
 anonymous caller gets 401, a Student registering anyone gets 403, and a Student cannot mint a
 Supervisor — each asserting the row was never created, not merely that the status code was right.
 
-Current line coverage is ~79%. The gap is `rpc.routes.js` and `config/rabbitmq.js`, which need a live
-broker; only their failure paths are covered today.
+The queue tests (`tests/broker.test.js`) empty `task_queue`, so they run only against a broker you offer
+them: `TEST_RABBITMQ_URL=amqp://localhost npm test`. CI does that on every push.
 
 ## ⚙️ Setup
 
