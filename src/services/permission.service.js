@@ -1,5 +1,5 @@
 const { pool } = require('../config/db');
-const { cacheGet, cacheSet, cacheDel, isReady } = require('../config/redis');
+const { cacheGet, cacheDel, cacheSetIfUnchanged, cacheInvalidate, isReady } = require('../config/redis');
 
 /**
  * How long a cached permission set may live without anyone touching it.
@@ -13,6 +13,7 @@ const { cacheGet, cacheSet, cacheDel, isReady } = require('../config/redis');
 const CACHE_TTL_SECONDS = Number(process.env.PERMISSION_CACHE_TTL_SECONDS) || 60;
 
 const cacheKey = (roleId) => `perm:role:${roleId}`;
+const versionKey = (roleId) => `perm:version:${roleId}`;
 
 /**
  * Returns the permission codes granted to a role.
@@ -25,6 +26,10 @@ const cacheKey = (roleId) => `perm:role:${roleId}`;
  * built on: a Supervisor's edit applies to the very next request. That holds
  * because setRolePermissions drops this key inside the same call that writes
  * the rows, so the next read cannot be served from a stale entry.
+ *
+ * Dropping the key is not enough on its own. A read that started before the
+ * edit can finish after it and put the old set back. The version is read
+ * before the query and checked again on the write, so that read is not cached.
  */
 async function getPermissionsForRole(roleId) {
     const key = cacheKey(roleId);
@@ -39,6 +44,7 @@ async function getPermissionsForRole(roleId) {
         }
     }
 
+    const version = (await cacheGet(versionKey(roleId))) ?? '0';
     const { rows } = await pool.query(
         `SELECT p.code
            FROM permissions p
@@ -48,7 +54,7 @@ async function getPermissionsForRole(roleId) {
     );
     const codes = rows.map((row) => row.code);
 
-    await cacheSet(key, JSON.stringify(codes), CACHE_TTL_SECONDS);
+    await cacheSetIfUnchanged(key, JSON.stringify(codes), CACHE_TTL_SECONDS, versionKey(roleId), version);
     return codes;
 }
 
@@ -116,7 +122,7 @@ async function setRolePermissions(roleId, permissionCodes) {
  * a migration, a seed, a psql session — and those paths need a way to say so.
  */
 async function invalidateRole(roleId) {
-    const dropped = await cacheDel(cacheKey(roleId));
+    const dropped = await cacheInvalidate(cacheKey(roleId), versionKey(roleId));
 
     if (!dropped && isReady()) {
         console.error(

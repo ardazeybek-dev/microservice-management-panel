@@ -110,6 +110,41 @@ async function cacheDel(key) {
     }
 }
 
+const SET_IF_UNCHANGED = `
+if (redis.call('GET', KEYS[2]) or '0') ~= ARGV[3] then return 0 end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+return 1`;
+
+/**
+ * Stores a value only if nobody has invalidated the key since `version` was
+ * read. The check and the write are one script, so nothing runs in between.
+ */
+async function cacheSetIfUnchanged(key, value, ttlSeconds, versionKey, version) {
+    if (!isReady()) return false;
+    try {
+        const stored = await client.eval(SET_IF_UNCHANGED, {
+            keys: [key, versionKey],
+            arguments: [value, String(ttlSeconds), version],
+        });
+        return stored === 1;
+    } catch (err) {
+        console.error(`Redis SET ${key} failed:`, err.message);
+        return false;
+    }
+}
+
+/** Drops a key and moves its version on. Returns false like cacheDel. */
+async function cacheInvalidate(key, versionKey) {
+    if (!isReady()) return false;
+    try {
+        await client.multi().incr(versionKey).del(key).exec();
+        return true;
+    } catch (err) {
+        console.error(`Redis invalidation of ${key} failed:`, err.message);
+        return false;
+    }
+}
+
 module.exports = {
     connectRedis,
     disconnectRedis,
@@ -118,4 +153,6 @@ module.exports = {
     cacheGet,
     cacheSet,
     cacheDel,
+    cacheSetIfUnchanged,
+    cacheInvalidate,
 };

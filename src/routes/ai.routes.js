@@ -2,6 +2,7 @@ const express = require('express');
 const multer = require('multer');
 const fs = require('fs/promises');
 const path = require('path');
+const crypto = require('crypto');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const { authenticate, requirePermission } = require('../middleware/auth');
 
@@ -17,11 +18,9 @@ const MODEL_CANDIDATES = ['gemini-2.5-flash', 'gemini-2.0-flash'];
 const upload = multer({
     storage: multer.diskStorage({
         destination: (req, file, cb) => cb(null, UPLOAD_DIR),
-        filename: (req, file, cb) => {
-            // Never trust the client's filename in a path.
-            const safe = path.basename(file.originalname).replace(/[^\w.-]/g, '_');
-            cb(null, `${Date.now()}-${safe}`);
-        },
+        // The client's filename never reaches the disk: it can be too long, and
+        // two people uploading "notes.txt" at once must not share a file.
+        filename: (req, file, cb) => cb(null, `${crypto.randomUUID()}.txt`),
     }),
     limits: { fileSize: MAX_FILE_BYTES },
     fileFilter: (req, file, cb) => {

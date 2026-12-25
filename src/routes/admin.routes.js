@@ -32,7 +32,7 @@ router.put('/permissions/:roleId', authenticate, requirePermission('permissions:
     if (Number.isNaN(roleId)) {
         return res.status(400).json({ error: 'roleId must be a number.' });
     }
-    if (!Array.isArray(permissions)) {
+    if (!Array.isArray(permissions) || !permissions.every((code) => typeof code === 'string')) {
         return res.status(400).json({ error: 'A "permissions" array of permission codes is required.' });
     }
 

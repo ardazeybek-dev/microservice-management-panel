@@ -9,7 +9,7 @@ const DEFAULT_LIMIT = 50;
 
 /** GET /records — paginated list, newest first. */
 router.get('/', authenticate, requirePermission('records:read'), async (req, res, next) => {
-    const limit = Math.min(parseInt(req.query.limit, 10) || DEFAULT_LIMIT, MAX_LIMIT);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || DEFAULT_LIMIT, 1), MAX_LIMIT);
     const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
 
     try {
@@ -29,11 +29,11 @@ router.get('/', authenticate, requirePermission('records:read'), async (req, res
     }
 });
 
-/** POST /records — stores an arbitrary JSON document. */
+/** POST /records — stores an arbitrary JSON object. */
 router.post('/', authenticate, requirePermission('records:write'), async (req, res, next) => {
     const { data } = req.body || {};
 
-    if (data === undefined || data === null || typeof data !== 'object') {
+    if (data === undefined || data === null || typeof data !== 'object' || Array.isArray(data)) {
         return res.status(400).json({ error: 'A "data" field containing a JSON object is required.' });
     }
 
