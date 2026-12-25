@@ -77,7 +77,8 @@ Being explicit so nobody is misled:
 | Kubernetes manifests | ✅ Implemented — deployed and smoke-tested on kind in CI; PostgreSQL is a single replica without backups |
 | Authentication (JWT + bcrypt) | ✅ Implemented |
 | Server-enforced dynamic RBAC | ✅ Implemented — permissions live in the database and are checked per request |
-| Automated tests + CI | ✅ 112 integration tests against a real PostgreSQL, run on Node 20 and 22, twice — with and without the cache |
+| Deactivating an account | ⚠️ Blocks the next login. A token issued before that keeps working until it expires (`JWT_EXPIRES_IN`, 2h by default) |
+| Automated tests + CI | ✅ 126 integration tests against a real PostgreSQL, run on Node 20 and 22, twice — with and without the cache |
 | Frontend wired to real auth | ✅ Implemented — login, token storage, and permission-gated panels |
 | Redis caching | ✅ Implemented — optional, in front of the permission lookup, invalidated on write |
 | RAG / embeddings | ✅ Implemented — pgvector store, hybrid search, retrieval eval in CI, cited answers |
@@ -192,9 +193,9 @@ frontend/
 ## 🧪 Tests
 
 ```bash
-npm test              # 95 tests; the 8 cache tests skip without Redis
+npm test              # 117 tests; the 9 cache tests skip without Redis
 
-# Same suite with the cache in front of every permission lookup — 112 tests.
+# Same suite with the cache in front of every permission lookup — 126 tests.
 # Use a dedicated database index so a run cannot evict a dev server's entries.
 TEST_REDIS_URL=redis://localhost:6379/15 npm test
 
