@@ -4,10 +4,17 @@
 
 [![CI](https://github.com/ardazeybek-dev/microservice-management-panel/actions/workflows/ci.yml/badge.svg)](https://github.com/ardazeybek-dev/microservice-management-panel/actions/workflows/ci.yml)
 
-A full-stack demo system built around asynchronous service communication: RabbitMQ (async publish +
-RPC request/reply), PostgreSQL logging with JSONB and a trigger/procedure, document analysis powered
-by Google Gemini, and a Next.js panel whose every screen is gated by permissions the server actually
-enforces.
+A Next.js and Express panel where services talk over RabbitMQ, permissions live in PostgreSQL and are
+checked on every request, and an assistant answers questions only from the documents you give it.
+
+Three parts worth opening first:
+
+- **Measured retrieval.** 48 labelled questions compare vector, keyword and hybrid
+  search, and CI fails if the offline score drops. Hybrid lost to plain vector search once the embeddings were semantic,
+  so the default follows the numbers. [How it was measured](#measuring-retrieval)
+- **Permissions enforced by the server.** A locked card still sends its request and shows the server's `403`.
+- **Rolling restarts without lost requests.** CI deploys to a throwaway Kubernetes cluster, restarts the API under
+  traffic and fails if a single request is dropped.
 
 ## 🛠 Tech Stack
 
@@ -18,7 +25,7 @@ enforces.
 | Database       | PostgreSQL (JSONB, triggers, procedures, pgvector) |
 | Message Broker | RabbitMQ (async + RPC)                 |
 | Cache          | Redis (optional)                       |
-| AI             | Google Gemini (file analysis)          |
+| AI             | Google Gemini for answers and file analysis, embeddings from Gemini or a local BGE model |
 | Containers     | Docker, Docker Compose & Kubernetes    |
 
 ## 🌟 Features
