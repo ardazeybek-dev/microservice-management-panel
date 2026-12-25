@@ -26,7 +26,8 @@ router.get('/permissions', authenticate, requirePermission('permissions:manage')
  * This is the endpoint that makes the authorization genuinely dynamic.
  */
 router.put('/permissions/:roleId', authenticate, requirePermission('permissions:manage'), async (req, res, next) => {
-    const roleId = parseInt(req.params.roleId, 10);
+    // Not parseInt: "2x" must not rewrite the permissions of role 2.
+    const roleId = /^\d+$/.test(req.params.roleId) ? Number(req.params.roleId) : NaN;
     const { permissions } = req.body || {};
 
     if (Number.isNaN(roleId)) {

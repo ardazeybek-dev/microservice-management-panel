@@ -64,7 +64,8 @@ router.post('/', authenticate, requirePermission('documents:write'), async (req,
 });
 
 router.delete('/:id', authenticate, requirePermission('documents:write'), async (req, res, next) => {
-    const id = parseInt(req.params.id, 10);
+    // Not parseInt: it reads "12abc" as 12 and would delete that document.
+    const id = /^\d+$/.test(req.params.id) ? Number(req.params.id) : NaN;
     if (Number.isNaN(id)) return res.status(400).json({ error: 'id must be a number.' });
 
     try {

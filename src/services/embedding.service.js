@@ -193,7 +193,11 @@ function createOnnxProvider() {
     const embed = async (texts) => {
         extractor ??= import('@huggingface/transformers').then(({ pipeline }) =>
             pipeline('feature-extraction', ONNX_MODEL, { dtype: 'q8' })
-        );
+        ).catch((err) => {
+            // A failed download must not fail every request until a restart.
+            extractor = undefined;
+            throw err;
+        });
         const output = await (await extractor)(texts, { pooling: 'cls', normalize: true });
         return output.tolist();
     };
