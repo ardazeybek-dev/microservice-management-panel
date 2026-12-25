@@ -8,6 +8,9 @@ const router = express.Router();
 
 const BCRYPT_ROUNDS = 12;
 const MIN_PASSWORD_LENGTH = 8;
+// bcrypt reads no further. Accepting more would let two different passwords
+// open the same account.
+const MAX_PASSWORD_BYTES = 72;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // A precomputed hash of a throwaway value. Compared against when the email is
@@ -33,12 +36,20 @@ router.post('/register', authenticate, requirePermission('users:write'), async (
     if (!email || !password || !role) {
         return res.status(400).json({ error: 'email, password and role are required.' });
     }
+    if (![email, password, role].every((value) => typeof value === 'string')) {
+        return res.status(400).json({ error: 'email, password and role must be text.' });
+    }
     if (!EMAIL_PATTERN.test(email)) {
         return res.status(400).json({ error: 'A valid email address is required.' });
     }
     if (password.length < MIN_PASSWORD_LENGTH) {
         return res.status(400).json({
             error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`,
+        });
+    }
+    if (Buffer.byteLength(password) > MAX_PASSWORD_BYTES) {
+        return res.status(400).json({
+            error: `Password must be at most ${MAX_PASSWORD_BYTES} bytes.`,
         });
     }
 
@@ -80,6 +91,9 @@ router.post('/login', async (req, res, next) => {
 
     if (!email || !password) {
         return res.status(400).json({ error: 'email and password are required.' });
+    }
+    if (typeof email !== 'string' || typeof password !== 'string') {
+        return res.status(400).json({ error: 'email and password must be text.' });
     }
 
     try {
