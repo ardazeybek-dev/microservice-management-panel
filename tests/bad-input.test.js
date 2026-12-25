@@ -104,6 +104,21 @@ describe('ids and permission lists', () => {
         expect([removed.status, saved.status]).toEqual([400, 400]);
     });
 
+    it('does not read a number out of the start of an id', async () => {
+        const token = await bootstrapSupervisorToken();
+        const created = await post('/documents', { title: 'Keep me', content: 'Still here.' });
+        expect(created.status).toBe(201);
+
+        const removed = await request(app).delete(`/documents/${created.body.id}abc`).set(auth(token));
+        const saved = await request(app).put('/admin/permissions/1x')
+            .set(auth(token))
+            .send({ permissions: [] });
+        expect([removed.status, saved.status]).toEqual([400, 400]);
+
+        const list = await request(app).get('/documents').set(auth(token));
+        expect(list.body.documents.map((d) => d.id)).toContain(created.body.id);
+    });
+
     it('answers 400 to nested permission lists', async () => {
         const res = await request(app).put('/admin/permissions/1')
             .set(auth(supervisor.token))
