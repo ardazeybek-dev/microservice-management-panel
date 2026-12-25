@@ -193,9 +193,9 @@ frontend/
 ## 🧪 Tests
 
 ```bash
-npm test              # 117 tests; the 9 cache tests skip without Redis
+npm test              # 119 tests; the 9 cache tests skip without Redis
 
-# Same suite with the cache in front of every permission lookup — 126 tests.
+# Same suite with the cache in front of every permission lookup — 128 tests.
 # Use a dedicated database index so a run cannot evict a dev server's entries.
 TEST_REDIS_URL=redis://localhost:6379/15 npm test
 
