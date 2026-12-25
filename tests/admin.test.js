@@ -52,6 +52,33 @@ describe('PUT /admin/permissions/:roleId', () => {
         expect(rows.map((r) => r.code)).toEqual(['records:read']);
     });
 
+    it('keeps one of two simultaneous saves, never a mix of both', async () => {
+        const roleId = await getRoleId('Company');
+        const save = (permissions) => request(app)
+            .put(`/admin/permissions/${roleId}`)
+            .set(auth(supervisor.token))
+            .send({ permissions });
+
+        for (let round = 0; round < 10; round += 1) {
+            const responses = await Promise.all([
+                save(['ai:analyze', 'records:read']),
+                save(['documents:read', 'records:read']),
+                save(['records:write']),
+            ]);
+            expect(responses.map((res) => res.status)).toEqual([200, 200, 200]);
+
+            const { rows } = await pool.query(
+                `SELECT string_agg(p.code, ',' ORDER BY p.code) AS codes
+                   FROM permissions p
+                   JOIN role_permissions rp ON rp.permission_id = p.id
+                  WHERE rp.role_id = $1`,
+                [roleId]
+            );
+            expect(['ai:analyze,records:read', 'documents:read,records:read', 'records:write'])
+                .toContain(rows[0].codes);
+        }
+    });
+
     it('accepts an empty array as "revoke everything"', async () => {
         const roleId = await getRoleId('Company');
         const res = await request(app)

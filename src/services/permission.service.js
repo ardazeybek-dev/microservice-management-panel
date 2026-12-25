@@ -85,6 +85,10 @@ async function getPermissionMatrix() {
  * Wrapped in a transaction: a failure halfway through must not leave the role
  * with no permissions at all.
  *
+ * The role row is locked first. Without that, two saves of the same role run
+ * side by side, neither DELETE sees the other's new rows, and the role ends up
+ * with both sets: a permission one Supervisor just revoked stays granted.
+ *
  * The cache is dropped after COMMIT, not before. Invalidating first would open
  * a window where a concurrent read repopulates the key from the pre-commit
  * state and then nothing invalidates it again — the stale entry would outlive
@@ -94,6 +98,7 @@ async function setRolePermissions(roleId, permissionCodes) {
     const client = await pool.connect();
     try {
         await client.query('BEGIN');
+        await client.query('SELECT 1 FROM roles WHERE id = $1 FOR UPDATE', [roleId]);
         await client.query('DELETE FROM role_permissions WHERE role_id = $1', [roleId]);
 
         if (permissionCodes.length > 0) {
